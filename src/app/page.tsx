@@ -21,12 +21,15 @@ import {
   ExternalLink,
   FileText,
   Gauge,
+  Globe2,
   LayoutTemplate,
   Link2,
+  Loader2,
   Mail,
   MessageSquareText,
   Printer,
   RefreshCcw,
+  Rocket,
   Save,
   Search,
   Send,
@@ -44,6 +47,7 @@ type OutputTab =
   | "cv"
   | "lettre"
   | "entretien"
+  | "postuler"
   | "actions";
 
 type Keyword = {
@@ -56,6 +60,8 @@ type WorkspaceState = {
   company: string;
   location: string;
   channel: string;
+  jobUrl: string;
+  jobSourceName: string;
   canvaUrl: string;
   canvaDesignId: string;
   cvText: string;
@@ -106,11 +112,21 @@ type GeneratedContent = {
   pitch: string;
   starStories: string[];
   questions: string[];
+  applicationChecklist: string[];
+  applicationSubject: string;
+  applicationTrackerLine: string;
+  applicationFollowUp: string;
   actionPlan: string[];
   outreachMessage: string;
 };
 
 type IconType = ComponentType<{ className?: string; strokeWidth?: number }>;
+
+type JobImportStatus = {
+  loading: boolean;
+  message: string;
+  error: string;
+};
 
 const STORAGE_KEY = "cv-redaction-workspace-v1";
 
@@ -119,6 +135,8 @@ const DEFAULT_STATE: WorkspaceState = {
   company: "",
   location: "",
   channel: "LinkedIn",
+  jobUrl: "",
+  jobSourceName: "",
   canvaUrl: "",
   canvaDesignId: "",
   cvText: "",
@@ -699,6 +717,27 @@ ${candidateName}`;
     );
   }
 
+  const sourceLabel =
+    state.jobSourceName || state.channel || (state.jobUrl ? "lien d'offre" : "source");
+  const applicationSubject = `Candidature - ${role} - ${candidateName}`;
+  const applicationTrackerLine = [
+    company,
+    role,
+    `score ${analysis.score}/100`,
+    sourceLabel,
+    new Date().toLocaleDateString("fr-FR"),
+    "relance J+7",
+  ].join(" | ");
+  const applicationChecklist = [
+    "Importer l'offre depuis son lien ou coller le texte complet si le site bloque l'accès.",
+    "Vérifier que le titre du CV reprend l'intitulé exact du poste.",
+    "Copier le patch Canva puis remplacer le profil, les compétences et les expériences prioritaires.",
+    "Exporter un PDF depuis Canva avec un nom clair : Nom-Prénom-Poste.pdf.",
+    "Copier la lettre ou le message court, puis personnaliser la première phrase avec un détail de l'entreprise.",
+    "Noter la candidature dans le tracker et programmer une relance à J+7.",
+  ];
+  const applicationFollowUp = `Bonjour, je me permets de revenir vers vous concernant ma candidature au poste de ${role}. Je reste très intéressé par ${company} et disponible pour échanger sur la façon dont mon profil peut contribuer à vos priorités.`;
+
   const outreachMessage = languageIsEnglish
     ? `Hello, I am applying for the ${role} position at ${company}. My background aligns especially with ${skills
         .slice(0, 3)
@@ -724,6 +763,10 @@ ${candidateName}`;
     pitch,
     starStories: state.emphasizeInterview ? starStories : starStories.slice(0, 1),
     questions: state.emphasizeInterview ? questions : questions.slice(0, 2),
+    applicationChecklist,
+    applicationSubject,
+    applicationTrackerLine,
+    applicationFollowUp,
     actionPlan,
     outreachMessage,
   };
@@ -1291,6 +1334,11 @@ function SectionList({
 export default function Home() {
   const { state, setState, savedAt } = useWorkspaceState();
   const [activeTab, setActiveTab] = useState<OutputTab>("analyse");
+  const [jobImport, setJobImport] = useState<JobImportStatus>({
+    loading: false,
+    message: "",
+    error: "",
+  });
   const analysis = useMemo(() => analyzeInputs(state), [state]);
   const generated = useMemo(
     () => createGeneratedContent(state, analysis),
@@ -1308,6 +1356,8 @@ export default function Home() {
       role: "Growth Marketing Manager",
       company: "ScaleUp B2B",
       location: "Paris / hybride",
+      jobUrl: "https://www.linkedin.com/jobs/",
+      jobSourceName: "LinkedIn",
       canvaUrl: "https://www.canva.com/design/DAF0sp-gpuE/edit",
       canvaDesignId: "DAF0sp-gpuE",
       cvText: SAMPLE_CV,
@@ -1327,6 +1377,77 @@ export default function Home() {
     if (!text.trim()) return;
     updateState("cvText", text.trim());
     setActiveTab("analyse");
+  };
+
+  const analyzeJobUrl = async () => {
+    const url = state.jobUrl.trim();
+    if (!url) {
+      setJobImport({
+        loading: false,
+        message: "",
+        error: "Colle d'abord le lien de l'offre.",
+      });
+      return;
+    }
+
+    setJobImport({ loading: true, message: "Analyse du lien en cours...", error: "" });
+    try {
+      const response = await fetch("/api/job-link", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      const data = (await response.json()) as {
+        title?: string;
+        company?: string;
+        location?: string;
+        description?: string;
+        finalUrl?: string;
+        sourceName?: string;
+        warning?: string;
+        error?: string;
+      };
+
+      if (!response.ok) throw new Error(data.error ?? "Lien impossible à analyser.");
+
+      setState((current) => ({
+        ...current,
+        role: data.title || current.role,
+        company: data.company || current.company,
+        location: data.location || current.location,
+        channel: data.sourceName || current.channel,
+        jobUrl: data.finalUrl || current.jobUrl,
+        jobSourceName: data.sourceName || current.jobSourceName,
+        jobText: data.description || current.jobText,
+      }));
+      setJobImport({
+        loading: false,
+        message: data.warning || "Offre importée. Le dossier est prêt à être analysé.",
+        error: "",
+      });
+      setActiveTab("postuler");
+    } catch (error) {
+      setJobImport({
+        loading: false,
+        message: "",
+        error:
+          error instanceof Error
+            ? error.message
+            : "Impossible d'analyser le lien automatiquement.",
+      });
+    }
+  };
+
+  const pasteJobFromClipboard = async () => {
+    const text = await navigator.clipboard.readText();
+    if (!text.trim()) return;
+    updateState("jobText", text.trim());
+    setJobImport({
+      loading: false,
+      message: "Annonce collée. L'analyse est recalculée automatiquement.",
+      error: "",
+    });
+    setActiveTab("postuler");
   };
 
   const exportFolder = () => {
@@ -1365,6 +1486,25 @@ export default function Home() {
       ...generated.canvaUpdatePlan.map((item) => `- ${item}`),
     ].join("\n");
     await navigator.clipboard.writeText(patch);
+  };
+
+  const copyApplicationKit = async () => {
+    const kit = [
+      generated.applicationSubject,
+      "",
+      "MESSAGE COURT",
+      generated.outreachMessage,
+      "",
+      "RELANCE",
+      generated.applicationFollowUp,
+      "",
+      "TRACKER",
+      generated.applicationTrackerLine,
+      "",
+      "CHECKLIST",
+      ...generated.applicationChecklist.map((item) => `- ${item}`),
+    ].join("\n");
+    await navigator.clipboard.writeText(kit);
   };
 
   return (
@@ -1484,6 +1624,61 @@ export default function Home() {
                   className="size-4 accent-blue-700"
                 />
               </label>
+            </div>
+          </section>
+
+          <section className="rounded-[8px] border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="mb-4 flex items-center gap-2">
+              <Globe2 className="size-5 text-blue-700" />
+              <h2 className="text-base font-semibold text-slate-950">
+                Offre à importer
+              </h2>
+            </div>
+            <div className="grid gap-3">
+              <Field
+                label="Lien de l'offre"
+                value={state.jobUrl}
+                placeholder="LinkedIn, Welcome, Indeed, site carrière..."
+                onChange={(value) => updateState("jobUrl", value)}
+              />
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
+                <ToolbarButton
+                  icon={jobImport.loading ? Loader2 : Search}
+                  onClick={analyzeJobUrl}
+                  variant="primary"
+                >
+                  Analyser lien
+                </ToolbarButton>
+                <ToolbarButton icon={Clipboard} onClick={pasteJobFromClipboard}>
+                  Coller annonce
+                </ToolbarButton>
+              </div>
+              {state.jobUrl && (
+                <a
+                  href={state.jobUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-[6px] border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-700 transition hover:bg-white"
+                >
+                  <ExternalLink className="size-4" />
+                  Ouvrir l&apos;offre
+                </a>
+              )}
+              {(jobImport.message || jobImport.error) && (
+                <div
+                  className={`rounded-[6px] border p-3 text-xs leading-5 ${
+                    jobImport.error
+                      ? "border-amber-200 bg-amber-50 text-amber-900"
+                      : "border-emerald-200 bg-emerald-50 text-emerald-800"
+                  }`}
+                >
+                  {jobImport.error || jobImport.message}
+                </div>
+              )}
+              <div className="rounded-[6px] border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">
+                LinkedIn peut bloquer l&apos;extraction. Dans ce cas, ouvre l&apos;offre,
+                copie le descriptif complet et utilise Coller annonce.
+              </div>
             </div>
           </section>
 
@@ -1628,6 +1823,12 @@ export default function Home() {
               icon={Target}
               label="Entretien"
               onClick={() => setActiveTab("entretien")}
+            />
+            <TabButton
+              active={activeTab === "postuler"}
+              icon={Rocket}
+              label="Postuler"
+              onClick={() => setActiveTab("postuler")}
             />
             <TabButton
               active={activeTab === "actions"}
@@ -1939,6 +2140,124 @@ export default function Home() {
                         Questions à poser
                       </h3>
                       <SectionList items={generated.questions} icon={Send} />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === "postuler" && (
+                <div className="grid gap-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-semibold text-slate-950">
+                        Candidature simplifiée
+                      </h2>
+                      <p className="text-sm text-slate-500">
+                        {state.company || "Entreprise"} ·{" "}
+                        {state.role || "poste ciblé"} · score {analysis.score}/100
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <ToolbarButton icon={Copy} onClick={copyApplicationKit}>
+                        Copier kit
+                      </ToolbarButton>
+                      <ToolbarButton
+                        icon={ExternalLink}
+                        onClick={() =>
+                          state.jobUrl
+                            ? window.open(state.jobUrl, "_blank")
+                            : setActiveTab("analyse")
+                        }
+                      >
+                        Offre
+                      </ToolbarButton>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 lg:grid-cols-3">
+                    <div className="rounded-[8px] border border-slate-200 bg-slate-50 p-4">
+                      <h3 className="text-sm font-semibold text-slate-950">
+                        Objet
+                      </h3>
+                      <p className="mt-2 text-sm leading-6 text-slate-700">
+                        {generated.applicationSubject}
+                      </p>
+                    </div>
+                    <div className="rounded-[8px] border border-slate-200 bg-slate-50 p-4">
+                      <h3 className="text-sm font-semibold text-slate-950">
+                        Tracker
+                      </h3>
+                      <p className="mt-2 text-sm leading-6 text-slate-700">
+                        {generated.applicationTrackerLine}
+                      </p>
+                    </div>
+                    <div className="rounded-[8px] border border-slate-200 bg-slate-50 p-4">
+                      <h3 className="text-sm font-semibold text-slate-950">
+                        Décision
+                      </h3>
+                      <p className="mt-2 text-sm leading-6 text-slate-700">
+                        {analysis.score >= 70
+                          ? "Candidature prioritaire : postuler après ajustement Canva."
+                          : analysis.score >= 50
+                            ? "Candidature possible : renforcer les mots-clés et preuves avant envoi."
+                            : "Candidature risquée : adapter fortement le CV ou choisir une offre plus alignée."}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-3 flex items-center gap-2">
+                      <Rocket className="size-5 text-blue-700" />
+                      <h3 className="text-base font-semibold text-slate-950">
+                        Étapes avant d&apos;envoyer
+                      </h3>
+                    </div>
+                    <SectionList
+                      items={generated.applicationChecklist}
+                      icon={ClipboardCheck}
+                    />
+                  </div>
+
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    <div className="rounded-[8px] border border-slate-200 bg-slate-50 p-4">
+                      <div className="mb-3 flex items-center justify-between gap-3">
+                        <h3 className="text-sm font-semibold text-slate-950">
+                          Message de candidature
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigator.clipboard.writeText(generated.outreachMessage)
+                          }
+                          className="inline-flex h-8 items-center gap-2 rounded-[6px] border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700"
+                        >
+                          <Copy className="size-3.5" />
+                          Copier
+                        </button>
+                      </div>
+                      <p className="text-sm leading-6 text-slate-700">
+                        {generated.outreachMessage}
+                      </p>
+                    </div>
+                    <div className="rounded-[8px] border border-slate-200 bg-slate-50 p-4">
+                      <div className="mb-3 flex items-center justify-between gap-3">
+                        <h3 className="text-sm font-semibold text-slate-950">
+                          Relance J+7
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigator.clipboard.writeText(generated.applicationFollowUp)
+                          }
+                          className="inline-flex h-8 items-center gap-2 rounded-[6px] border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700"
+                        >
+                          <Copy className="size-3.5" />
+                          Copier
+                        </button>
+                      </div>
+                      <p className="text-sm leading-6 text-slate-700">
+                        {generated.applicationFollowUp}
+                      </p>
                     </div>
                   </div>
                 </div>
