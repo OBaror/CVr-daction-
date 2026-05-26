@@ -14,6 +14,7 @@ import {
   BarChart3,
   BriefcaseBusiness,
   CheckCircle2,
+  ChevronDown,
   Clipboard,
   ClipboardCheck,
   Copy,
@@ -973,7 +974,7 @@ function ScoreBadge({ score }: { score: number }) {
     score >= 72 ? "#0f766e" : score >= 52 ? "#b7791f" : "#b42318";
   return (
     <div
-      className="grid size-24 place-items-center rounded-[8px] border bg-white shadow-sm"
+      className="grid h-20 w-full place-items-center rounded-[8px] border bg-white shadow-sm sm:size-24"
       style={{ borderColor: `${color}33` }}
     >
       <div className="text-center">
@@ -1023,6 +1024,61 @@ function MetricTile({
           style={{ width: `${value}%`, backgroundColor: color }}
         />
       </div>
+    </section>
+  );
+}
+
+function MobilePanel({
+  title,
+  icon: Icon,
+  children,
+  defaultOpen = false,
+}: {
+  title: string;
+  icon: IconType;
+  children: React.ReactNode;
+  defaultOpen?: boolean;
+}) {
+  const [isOpen, setIsOpen] = useState(defaultOpen);
+
+  useEffect(() => {
+    const syncPanelMode = () => {
+      setIsOpen(
+        window.matchMedia("(min-width: 1280px)").matches ? true : defaultOpen,
+      );
+    };
+
+    syncPanelMode();
+    window.addEventListener("resize", syncPanelMode);
+    return () => window.removeEventListener("resize", syncPanelMode);
+  }, [defaultOpen]);
+
+  const togglePanel = () => {
+    if (window.matchMedia("(min-width: 1280px)").matches) return;
+    setIsOpen((current) => !current);
+  };
+
+  return (
+    <section className="rounded-[8px] border border-slate-200 bg-white p-4 shadow-sm">
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        onClick={togglePanel}
+        className="flex w-full items-center justify-between gap-3 text-left text-base font-semibold text-slate-950 xl:cursor-default"
+      >
+        <span className="flex items-center gap-2">
+          <Icon className="size-5 text-blue-700" />
+          {title}
+        </span>
+        <ChevronDown
+          className={`size-4 text-slate-500 transition xl:hidden ${
+            isOpen ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+      {isOpen && (
+        <div className="mobile-panel-body mt-4">{children}</div>
+      )}
     </section>
   );
 }
@@ -1129,7 +1185,7 @@ function ToolbarButton({
       type="button"
       title={title ?? children}
       onClick={onClick}
-      className={`inline-flex h-10 items-center justify-center gap-2 rounded-[6px] border px-3 text-sm font-semibold shadow-sm transition ${classes}`}
+      className={`inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-[6px] border px-3 text-sm font-semibold shadow-sm transition ${classes}`}
     >
       <Icon className="size-4" />
       <span>{children}</span>
@@ -1152,7 +1208,7 @@ function TabButton({
     <button
       type="button"
       onClick={onClick}
-      className={`inline-flex h-10 items-center gap-2 rounded-[6px] border px-3 text-sm font-semibold transition ${
+      className={`inline-flex h-10 shrink-0 items-center gap-2 rounded-[6px] border px-3 text-sm font-semibold transition ${
         active
           ? "border-slate-950 bg-slate-950 text-white"
           : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
@@ -1510,13 +1566,13 @@ export default function Home() {
   return (
     <main className="min-h-screen bg-[#f4f7fb] text-slate-950">
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-[1500px] flex-col gap-3 px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="mx-auto flex max-w-[1500px] flex-col gap-2 px-3 py-2 sm:px-4 sm:py-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-3">
             <div className="grid size-10 place-items-center rounded-[8px] bg-slate-950 text-white">
               <Wand2 className="size-5" />
             </div>
             <div>
-              <h1 className="text-lg font-semibold tracking-tight text-slate-950">
+              <h1 className="text-base font-semibold tracking-tight text-slate-950 sm:text-lg">
                 CVrédaction Studio
               </h1>
               <p className="text-xs font-medium text-slate-500">
@@ -1524,7 +1580,7 @@ export default function Home() {
               </p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
             <ToolbarButton icon={Sparkles} onClick={loadExample}>
               Exemple
             </ToolbarButton>
@@ -1548,15 +1604,9 @@ export default function Home() {
         </div>
       </header>
 
-      <div className="mx-auto grid max-w-[1500px] gap-4 p-4 xl:grid-cols-[420px_minmax(0,1fr)]">
-        <aside className="grid gap-4 self-start xl:sticky xl:top-[82px]">
-          <section className="rounded-[8px] border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="mb-4 flex items-center gap-2">
-              <BriefcaseBusiness className="size-5 text-blue-700" />
-              <h2 className="text-base font-semibold text-slate-950">
-                Cible
-              </h2>
-            </div>
+      <div className="mx-auto grid max-w-[1500px] gap-3 p-3 sm:gap-4 sm:p-4 xl:grid-cols-[420px_minmax(0,1fr)]">
+        <aside className="grid gap-3 self-start sm:gap-4 xl:sticky xl:top-[82px]">
+          <MobilePanel title="Cible" icon={BriefcaseBusiness}>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-1">
               <Field
                 label="Poste"
@@ -1625,15 +1675,9 @@ export default function Home() {
                 />
               </label>
             </div>
-          </section>
+          </MobilePanel>
 
-          <section className="rounded-[8px] border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="mb-4 flex items-center gap-2">
-              <Globe2 className="size-5 text-blue-700" />
-              <h2 className="text-base font-semibold text-slate-950">
-                Offre à importer
-              </h2>
-            </div>
+          <MobilePanel title="Offre à importer" icon={Globe2} defaultOpen>
             <div className="grid gap-3">
               <Field
                 label="Lien de l'offre"
@@ -1680,15 +1724,9 @@ export default function Home() {
                 copie le descriptif complet et utilise Coller annonce.
               </div>
             </div>
-          </section>
+          </MobilePanel>
 
-          <section className="rounded-[8px] border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="mb-4 flex items-center gap-2">
-              <Link2 className="size-5 text-teal-700" />
-              <h2 className="text-base font-semibold text-slate-950">
-                Source Canva
-              </h2>
-            </div>
+          <MobilePanel title="Source Canva" icon={Link2}>
             <div className="grid gap-3">
               <Field
                 label="Lien du CV Canva"
@@ -1735,15 +1773,9 @@ export default function Home() {
                 )}
               </div>
             </div>
-          </section>
+          </MobilePanel>
 
-          <section className="rounded-[8px] border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="mb-4 flex items-center gap-2">
-              <FileText className="size-5 text-teal-700" />
-              <h2 className="text-base font-semibold text-slate-950">
-                Matière première
-              </h2>
-            </div>
+          <MobilePanel title="Matière première" icon={FileText}>
             <div className="grid gap-4">
               <TextAreaField
                 label="CV existant"
@@ -1767,11 +1799,11 @@ export default function Home() {
                 placeholder="Réalisations, chiffres, projets, liens ou contraintes importantes."
               />
             </div>
-          </section>
+          </MobilePanel>
         </aside>
 
         <section className="grid gap-4">
-          <div className="grid gap-4 lg:grid-cols-[120px_repeat(3,minmax(0,1fr))]">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-[120px_repeat(3,minmax(0,1fr))]">
             <ScoreBadge score={analysis.score} />
             <MetricTile
               icon={Gauge}
@@ -1793,7 +1825,7 @@ export default function Home() {
             />
           </div>
 
-          <nav className="flex flex-wrap gap-2">
+          <nav className="sticky top-[118px] z-10 -mx-3 flex gap-2 overflow-x-auto border-y border-slate-200 bg-[#f4f7fb]/95 px-3 py-2 backdrop-blur sm:top-[96px] sm:-mx-4 sm:px-4 lg:static lg:mx-0 lg:flex-wrap lg:overflow-visible lg:border-0 lg:bg-transparent lg:p-0">
             <TabButton
               active={activeTab === "analyse"}
               icon={Search}
@@ -1839,7 +1871,7 @@ export default function Home() {
           </nav>
 
           <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_430px]">
-            <section className="rounded-[8px] border border-slate-200 bg-white p-4 shadow-sm">
+            <section className="rounded-[8px] border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
               {activeTab === "analyse" && (
                 <div className="grid gap-6">
                   <div>
@@ -2040,6 +2072,21 @@ export default function Home() {
                     </div>
                   </div>
                   <div className="rounded-[8px] border border-slate-200 bg-slate-50 p-4">
+                    <div className="mb-3 flex items-center justify-between gap-3 2xl:hidden">
+                      <h3 className="text-sm font-semibold text-slate-950">
+                        Aperçu mobile
+                      </h3>
+                      <span className="rounded-[6px] border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-600">
+                        {TEMPLATE_LABELS[state.template]}
+                      </span>
+                    </div>
+                    <div className="mb-5 2xl:hidden">
+                      <ResumeCanvas
+                        generated={generated}
+                        analysis={analysis}
+                        template={state.template}
+                      />
+                    </div>
                     <h3 className="text-sm font-semibold text-slate-950">
                       Résumé
                     </h3>
@@ -2304,7 +2351,7 @@ export default function Home() {
               )}
             </section>
 
-            <aside className="grid gap-4 self-start">
+            <aside className="hidden gap-4 self-start 2xl:grid">
               <section className="rounded-[8px] border border-slate-200 bg-white p-4 shadow-sm">
                 <div className="mb-3 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
