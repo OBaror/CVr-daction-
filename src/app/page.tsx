@@ -18,9 +18,11 @@ import {
   ClipboardCheck,
   Copy,
   Download,
+  ExternalLink,
   FileText,
   Gauge,
   LayoutTemplate,
+  Link2,
   Mail,
   MessageSquareText,
   Printer,
@@ -36,7 +38,13 @@ import {
 type Tone = "direct" | "premium" | "warm";
 type Template = "modern" | "executive" | "ats";
 type Language = "fr" | "en";
-type OutputTab = "analyse" | "cv" | "lettre" | "entretien" | "actions";
+type OutputTab =
+  | "analyse"
+  | "canva"
+  | "cv"
+  | "lettre"
+  | "entretien"
+  | "actions";
 
 type Keyword = {
   term: string;
@@ -48,6 +56,8 @@ type WorkspaceState = {
   company: string;
   location: string;
   channel: string;
+  canvaUrl: string;
+  canvaDesignId: string;
   cvText: string;
   jobText: string;
   extraExperiences: string;
@@ -87,6 +97,11 @@ type GeneratedContent = {
   skills: string[];
   priorityBullets: string[];
   proofPoints: string[];
+  canvaHeadline: string;
+  canvaProfile: string;
+  canvaSkillsText: string;
+  canvaExperienceText: string;
+  canvaUpdatePlan: string[];
   coverLetter: string;
   pitch: string;
   starStories: string[];
@@ -104,6 +119,8 @@ const DEFAULT_STATE: WorkspaceState = {
   company: "",
   location: "",
   channel: "LinkedIn",
+  canvaUrl: "",
+  canvaDesignId: "",
   cvText: "",
   jobText: "",
   extraExperiences: "",
@@ -279,6 +296,22 @@ const titleCase = (value: string) =>
     .filter(Boolean)
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(" ");
+
+function extractCanvaDesignId(url: string) {
+  const designMatch = url.match(/canva\.com\/design\/([^/?#]+)/i);
+  if (designMatch?.[1]) return designMatch[1];
+  const shortlinkMatch = url.match(/canva\.link\/([^/?#]+)/i);
+  if (shortlinkMatch?.[1]) return `short:${shortlinkMatch[1]}`;
+  return "";
+}
+
+function canvaOpenUrl(state: WorkspaceState) {
+  if (state.canvaUrl.trim()) return state.canvaUrl.trim();
+  if (state.canvaDesignId && !state.canvaDesignId.startsWith("short:")) {
+    return `https://www.canva.com/design/${state.canvaDesignId}/edit`;
+  }
+  return "https://www.canva.com/";
+}
 
 function tokenize(value: string) {
   return normalizeText(value)
@@ -576,6 +609,26 @@ function createGeneratedContent(
     ? `${role} | Impact-driven profile | ${skills.slice(0, 3).join(" · ")}`
     : `${role} | Profil orienté impact | ${skills.slice(0, 3).join(" · ")}`;
 
+  const canvaHeadline = languageIsEnglish
+    ? `${role} | Data, project delivery and business impact`
+    : `${role} | Data, pilotage projet et impact métier`;
+  const canvaProfile = languageIsEnglish
+    ? summary
+    : `${summary} À faire ressortir dans Canva : les preuves Data/BI, les outils réellement maîtrisés et les résultats mesurables liés à l'offre.`;
+  const canvaSkillsText = skills.slice(0, 10).join(" | ");
+  const canvaExperienceText = priorityBullets
+    .slice(0, 4)
+    .map((bullet) => `- ${bullet}`)
+    .join("\n");
+  const canvaUpdatePlan = [
+    `Remplacer le titre Canva par : ${canvaHeadline}`,
+    "Mettre le profil en haut avec 3 lignes maximum et les mots-clés de la fiche.",
+    `Remonter ces compétences : ${canvaSkillsText}`,
+    "Placer l'expérience la plus proche du poste avant les projets moins pertinents.",
+    "Ajouter des chiffres vérifiables sur Power BI, SQL, qualité de données, projet SI ou automatisation.",
+    "Réduire les blocs moins reliés à l'offre pour garder une page lisible.",
+  ];
+
   const coverLetter = languageIsEnglish
     ? `Dear Hiring Team,
 
@@ -662,6 +715,11 @@ ${candidateName}`;
     skills,
     priorityBullets,
     proofPoints,
+    canvaHeadline,
+    canvaProfile,
+    canvaSkillsText,
+    canvaExperienceText,
+    canvaUpdatePlan,
     coverLetter,
     pitch,
     starStories: state.emphasizeInterview ? starStories : starStories.slice(0, 1),
@@ -1250,11 +1308,26 @@ export default function Home() {
       role: "Growth Marketing Manager",
       company: "ScaleUp B2B",
       location: "Paris / hybride",
+      canvaUrl: "https://www.canva.com/design/DAF0sp-gpuE/edit",
+      canvaDesignId: "DAF0sp-gpuE",
       cvText: SAMPLE_CV,
       jobText: SAMPLE_JOB,
       extraExperiences:
         "J'ai aussi préparé des messages LinkedIn, des scripts email et des analyses de pipeline pour prioriser les prospects à plus fort potentiel.",
     });
+
+  const connectCanva = () => {
+    const canvaDesignId = extractCanvaDesignId(state.canvaUrl);
+    updateState("canvaDesignId", canvaDesignId);
+    setActiveTab("canva");
+  };
+
+  const pasteCvFromClipboard = async () => {
+    const text = await navigator.clipboard.readText();
+    if (!text.trim()) return;
+    updateState("cvText", text.trim());
+    setActiveTab("analyse");
+  };
 
   const exportFolder = () => {
     const payload = {
@@ -1272,6 +1345,26 @@ export default function Home() {
 
   const copyLetter = async () => {
     await navigator.clipboard.writeText(generated.coverLetter);
+  };
+
+  const copyCanvaPatch = async () => {
+    const patch = [
+      "TITRE CANVA",
+      generated.canvaHeadline,
+      "",
+      "PROFIL",
+      generated.canvaProfile,
+      "",
+      "COMPETENCES A REMONTER",
+      generated.canvaSkillsText,
+      "",
+      "EXPERIENCES PRIORITAIRES",
+      generated.canvaExperienceText,
+      "",
+      "MODIFICATIONS A EFFECTUER",
+      ...generated.canvaUpdatePlan.map((item) => `- ${item}`),
+    ].join("\n");
+    await navigator.clipboard.writeText(patch);
   };
 
   return (
@@ -1396,6 +1489,61 @@ export default function Home() {
 
           <section className="rounded-[8px] border border-slate-200 bg-white p-4 shadow-sm">
             <div className="mb-4 flex items-center gap-2">
+              <Link2 className="size-5 text-teal-700" />
+              <h2 className="text-base font-semibold text-slate-950">
+                Source Canva
+              </h2>
+            </div>
+            <div className="grid gap-3">
+              <Field
+                label="Lien du CV Canva"
+                value={state.canvaUrl}
+                placeholder="https://www.canva.com/design/... ou https://canva.link/..."
+                onChange={(value) => {
+                  setState((current) => ({
+                    ...current,
+                    canvaUrl: value,
+                    canvaDesignId: extractCanvaDesignId(value),
+                  }));
+                }}
+              />
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
+                <ToolbarButton icon={Link2} onClick={connectCanva}>
+                  Lier Canva
+                </ToolbarButton>
+                <ToolbarButton icon={Clipboard} onClick={pasteCvFromClipboard}>
+                  Coller CV
+                </ToolbarButton>
+              </div>
+              <a
+                href={canvaOpenUrl(state)}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-[6px] border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-700 transition hover:bg-white"
+              >
+                <ExternalLink className="size-4" />
+                Ouvrir dans Canva
+              </a>
+              <div className="rounded-[6px] border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">
+                {state.canvaDesignId ? (
+                  <span>
+                    Design lié :{" "}
+                    <strong className="font-mono text-slate-800">
+                      {state.canvaDesignId}
+                    </strong>
+                  </span>
+                ) : (
+                  <span>
+                    Colle ton lien Canva, copie le texte du CV depuis Canva puis
+                    clique sur Coller CV.
+                  </span>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-[8px] border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="mb-4 flex items-center gap-2">
               <FileText className="size-5 text-teal-700" />
               <h2 className="text-base font-semibold text-slate-950">
                 Matière première
@@ -1456,6 +1604,12 @@ export default function Home() {
               icon={Search}
               label="Analyse"
               onClick={() => setActiveTab("analyse")}
+            />
+            <TabButton
+              active={activeTab === "canva"}
+              icon={Link2}
+              label="Canva"
+              onClick={() => setActiveTab("canva")}
             />
             <TabButton
               active={activeTab === "cv"}
@@ -1568,6 +1722,92 @@ export default function Home() {
                         icon={Target}
                       />
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === "canva" && (
+                <div className="grid gap-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-semibold text-slate-950">
+                        Patch Canva prêt à appliquer
+                      </h2>
+                      <p className="text-sm text-slate-500">
+                        Blocs courts à copier dans ton CV Canva selon la fiche de
+                        poste.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <ToolbarButton icon={Copy} onClick={copyCanvaPatch}>
+                        Copier patch
+                      </ToolbarButton>
+                      <ToolbarButton
+                        icon={ExternalLink}
+                        onClick={() => window.open(canvaOpenUrl(state), "_blank")}
+                      >
+                        Canva
+                      </ToolbarButton>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    <div className="rounded-[8px] border border-slate-200 bg-slate-50 p-4">
+                      <h3 className="text-sm font-semibold text-slate-950">
+                        Titre à tester
+                      </h3>
+                      <p className="mt-2 text-sm leading-6 text-slate-700">
+                        {generated.canvaHeadline}
+                      </p>
+                    </div>
+                    <div className="rounded-[8px] border border-slate-200 bg-slate-50 p-4">
+                      <h3 className="text-sm font-semibold text-slate-950">
+                        Compétences à remonter
+                      </h3>
+                      <p className="mt-2 text-sm leading-6 text-slate-700">
+                        {generated.canvaSkillsText}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-[8px] border border-slate-200 bg-slate-50 p-4">
+                    <h3 className="text-sm font-semibold text-slate-950">
+                      Profil Canva
+                    </h3>
+                    <p className="mt-2 text-sm leading-6 text-slate-700">
+                      {generated.canvaProfile}
+                    </p>
+                  </div>
+
+                  <div className="rounded-[8px] border border-slate-200 bg-slate-50 p-4">
+                    <h3 className="text-sm font-semibold text-slate-950">
+                      Expériences à placer en premier
+                    </h3>
+                    <pre className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">
+                      {generated.canvaExperienceText ||
+                        "Colle ton CV Canva et une fiche de poste pour générer les expériences prioritaires."}
+                    </pre>
+                  </div>
+
+                  <div>
+                    <div className="mb-3 flex items-center gap-2">
+                      <ClipboardCheck className="size-5 text-blue-700" />
+                      <h3 className="text-base font-semibold text-slate-950">
+                        Modifications recommandées
+                      </h3>
+                    </div>
+                    <SectionList
+                      items={generated.canvaUpdatePlan}
+                      icon={ClipboardCheck}
+                    />
+                  </div>
+
+                  <div className="rounded-[8px] border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
+                    Connexion automatique complète : il faut une intégration
+                    Canva OAuth côté serveur. Le site prépare déjà les blocs et
+                    le plan de remplacement ; la prochaine étape technique est
+                    d&apos;ajouter une route sécurisée avec un token Canva, jamais
+                    exposé dans le navigateur.
                   </div>
                 </div>
               )}
