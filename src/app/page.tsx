@@ -23,6 +23,7 @@ import {
   FileText,
   Gauge,
   Globe2,
+  History,
   LayoutTemplate,
   Link2,
   Loader2,
@@ -36,6 +37,7 @@ import {
   Send,
   Sparkles,
   Target,
+  Trash2,
   Wand2,
 } from "lucide-react";
 
@@ -49,11 +51,14 @@ type OutputTab =
   | "lettre"
   | "entretien"
   | "postuler"
+  | "historique"
   | "actions";
 
 type Keyword = {
   term: string;
   count: number;
+  category?: string;
+  aliases?: string[];
 };
 
 type WorkspaceState = {
@@ -87,6 +92,7 @@ type Analysis = {
   strengths: string[];
   risks: string[];
   recommendations: string[];
+  keywordSuggestions: string[];
   sectionHealth: {
     summary: boolean;
     experience: boolean;
@@ -129,7 +135,33 @@ type JobImportStatus = {
   error: string;
 };
 
+type ApplicationStatus = "ciblee" | "postulee" | "entretien" | "relancee" | "refusee" | "offre";
+
+type ApplicationRecord = {
+  id: string;
+  role: string;
+  company: string;
+  location: string;
+  channel: string;
+  sourceName: string;
+  jobUrl: string;
+  jobText: string;
+  score: number;
+  atsScore: number;
+  impactScore: number;
+  interviewScore: number;
+  status: ApplicationStatus;
+  savedAtIso: string;
+  followUpAtIso: string;
+  trackerLine: string;
+  nextStep: string;
+  matchedKeywords: string[];
+  missingKeywords: string[];
+  letterPreview: string;
+};
+
 const STORAGE_KEY = "cv-redaction-workspace-v1";
+const HISTORY_STORAGE_KEY = "cv-redaction-applications-v1";
 
 const DEFAULT_STATE: WorkspaceState = {
   role: "",
@@ -209,19 +241,30 @@ const STOP_WORDS = new Set([
   "mettre",
   "mis",
   "mon",
+  "mission",
+  "missions",
   "nous",
   "par",
   "pas",
   "plus",
+  "poste",
   "pour",
   "profil",
   "que",
   "qui",
+  "recrute",
+  "recrutement",
+  "recrutons",
   "recherche",
+  "recherchons",
+  "rejoindre",
+  "responsable",
   "sans",
+  "sein",
   "ses",
   "son",
   "sur",
+  "travail",
   "tres",
   "une",
   "vous",
@@ -285,6 +328,61 @@ const BUSINESS_TERMS = [
   "performance",
 ];
 
+const SKILL_KEYWORDS = [
+  {
+    term: "Power BI",
+    aliases: ["power bi", "powerbi", "business intelligence", "bi"],
+    category: "outil",
+    weight: 5,
+  },
+  { term: "SQL", aliases: ["sql", "requete sql", "bases de donnees"], category: "outil", weight: 5 },
+  { term: "DAX", aliases: ["dax"], category: "outil", weight: 4 },
+  { term: "Python", aliases: ["python", "pandas", "matplotlib", "seaborn"], category: "outil", weight: 4 },
+  { term: "Salesforce", aliases: ["salesforce", "crm salesforce"], category: "outil", weight: 4 },
+  { term: "Excel", aliases: ["excel", "tableur", "tcd"], category: "outil", weight: 3 },
+  { term: "Tableaux de bord", aliases: ["tableau de bord", "tableaux de bord", "dashboard", "dashboards"], category: "livrable", weight: 5 },
+  { term: "Reporting", aliases: ["reporting", "rapport", "rapports", "kpi", "indicateurs"], category: "livrable", weight: 4 },
+  { term: "Data analysis", aliases: ["data analysis", "analyse de donnees", "analyse data", "analytique"], category: "mission", weight: 5 },
+  { term: "Data analyst", aliases: ["data analyst", "analyste data", "analyste donnees"], category: "poste", weight: 5 },
+  { term: "Business analyst", aliases: ["business analyst", "analyse fonctionnelle", "besoin metier"], category: "poste", weight: 5 },
+  { term: "PMO", aliases: ["pmo", "project management officer"], category: "poste", weight: 5 },
+  { term: "Gestion de projet", aliases: ["gestion de projet", "pilotage projet", "chefferie de projet", "project management"], category: "mission", weight: 5 },
+  { term: "Coordination", aliases: ["coordination", "coordonner", "parties prenantes", "stakeholders"], category: "soft skill", weight: 3 },
+  { term: "Automatisation", aliases: ["automatisation", "automation", "automatiser", "workflow"], category: "mission", weight: 4 },
+  { term: "Qualite des donnees", aliases: ["qualite des donnees", "data quality", "deduplication", "doublons"], category: "mission", weight: 4 },
+  { term: "CRM", aliases: ["crm", "pipeline", "customer relationship"], category: "outil", weight: 4 },
+  { term: "Agile", aliases: ["agile", "scrum", "sprint", "jira", "confluence"], category: "methode", weight: 3 },
+  { term: "Cadrage", aliases: ["cadrage", "recueil du besoin", "specifications", "user stories"], category: "mission", weight: 4 },
+  { term: "Communication", aliases: ["communication", "presentation", "synthese", "vulgarisation"], category: "soft skill", weight: 3 },
+  { term: "Acquisition B2B", aliases: ["acquisition b2b", "growth b2b", "lead generation", "generation de leads"], category: "mission", weight: 5 },
+  { term: "SEO", aliases: ["seo", "referencement naturel"], category: "canal", weight: 4 },
+  { term: "LinkedIn Ads", aliases: ["linkedin ads", "campagnes linkedin", "linkedin"], category: "canal", weight: 3 },
+  { term: "Emailing", aliases: ["emailing", "email marketing", "sequence email", "outreach email"], category: "canal", weight: 3 },
+  { term: "Copywriting", aliases: ["copywriting", "redaction", "contenu", "landing page"], category: "mission", weight: 3 },
+  { term: "Conversion", aliases: ["conversion", "funnel", "tunnel", "cro"], category: "mission", weight: 4 },
+  { term: "Prospection", aliases: ["prospection", "outreach", "sales development", "sdr"], category: "mission", weight: 4 },
+  { term: "Rigueur analytique", aliases: ["rigueur analytique", "rigueur", "analyse", "esprit analytique"], category: "soft skill", weight: 3 },
+  { term: "Anglais", aliases: ["anglais", "english", "bilingue"], category: "langue", weight: 3 },
+];
+
+const APPLICATION_STATUS_LABELS: Record<ApplicationStatus, string> = {
+  ciblee: "Ciblée",
+  postulee: "Postulée",
+  entretien: "Entretien",
+  relancee: "Relancée",
+  refusee: "Refusée",
+  offre: "Offre",
+};
+
+const APPLICATION_STATUS_STYLES: Record<ApplicationStatus, string> = {
+  ciblee: "border-slate-200 bg-slate-50 text-slate-700",
+  postulee: "border-blue-200 bg-blue-50 text-blue-800",
+  entretien: "border-amber-200 bg-amber-50 text-amber-900",
+  relancee: "border-violet-200 bg-violet-50 text-violet-800",
+  refusee: "border-rose-200 bg-rose-50 text-rose-800",
+  offre: "border-emerald-200 bg-emerald-50 text-emerald-800",
+};
+
 const TONE_LABELS: Record<Tone, string> = {
   direct: "Direct",
   premium: "Premium",
@@ -339,25 +437,80 @@ function tokenize(value: string) {
     .filter((token) => token.length > 2 && !STOP_WORDS.has(token));
 }
 
+function normalizeKeywordKey(value: string) {
+  return normalizeText(value).replace(/\s+/g, " ").trim();
+}
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function textContainsTerm(normalizedText: string, term: string) {
+  const normalizedTerm = normalizeKeywordKey(term);
+  if (!normalizedTerm) return false;
+
+  if (normalizedTerm.includes(" ")) return normalizedText.includes(normalizedTerm);
+
+  return new RegExp(`(^|[^a-z0-9+#])${escapeRegExp(normalizedTerm)}([^a-z0-9+#]|$)`).test(
+    normalizedText,
+  );
+}
+
+function keywordAliases(term: string) {
+  const normalizedTerm = normalizeKeywordKey(term);
+  const configured = SKILL_KEYWORDS.find(
+    (keyword) => normalizeKeywordKey(keyword.term) === normalizedTerm,
+  );
+  return configured ? configured.aliases : [term];
+}
+
+function keywordMatchesText(keyword: Keyword, normalizedText: string) {
+  const aliases = keyword.aliases?.length ? keyword.aliases : keywordAliases(keyword.term);
+  return aliases.some((alias) => textContainsTerm(normalizedText, alias));
+}
+
 function extractKeywords(value: string, limit = 26): Keyword[] {
-  const counts = new Map<string, number>();
+  const counts = new Map<string, Keyword>();
   const tokens = tokenize(value);
+  const normalizedValue = normalizeKeywordKey(value);
+
+  const addKeyword = (
+    term: string,
+    amount: number,
+    category?: string,
+    aliases?: string[],
+  ) => {
+    const key = normalizeKeywordKey(term);
+    if (!key || STOP_WORDS.has(key)) return;
+    const current = counts.get(key);
+    counts.set(key, {
+      term: current?.term ?? term,
+      count: (current?.count ?? 0) + amount,
+      category: current?.category ?? category,
+      aliases: current?.aliases ?? aliases,
+    });
+  };
+
+  SKILL_KEYWORDS.forEach((keyword) => {
+    const hits = keyword.aliases.filter((alias) => textContainsTerm(normalizedValue, alias));
+    if (!hits.length) return;
+    addKeyword(keyword.term, keyword.weight + hits.length, keyword.category, keyword.aliases);
+  });
 
   tokens.forEach((token) => {
     const normalized =
       token.endsWith("s") && token.length > 4 ? token.slice(0, -1) : token;
-    counts.set(normalized, (counts.get(normalized) ?? 0) + 1);
+    if (normalized.length > 3) addKeyword(normalized, 1);
   });
 
   BUSINESS_TERMS.forEach((term) => {
-    const normalizedTerm = normalizeText(term);
-    if (normalizeText(value).includes(normalizedTerm)) {
-      counts.set(normalizedTerm, (counts.get(normalizedTerm) ?? 0) + 2);
+    if (textContainsTerm(normalizedValue, term)) {
+      addKeyword(term, 2, "business");
     }
   });
 
-  return [...counts.entries()]
-    .map(([term, count]) => ({ term, count }))
+  return [...counts.values()]
+    .filter((keyword) => keyword.category || keyword.count > 1 || keyword.term.length > 5)
     .sort((a, b) => b.count - a.count || a.term.localeCompare(b.term))
     .slice(0, limit);
 }
@@ -373,15 +526,23 @@ function analyzeInputs(state: WorkspaceState): Analysis {
     `${state.cvText}\n${state.extraExperiences}`,
     30,
   );
-  const normalizedCv = normalizeText(`${state.cvText}\n${state.extraExperiences}`);
-  const matchedKeywords = jobKeywords.filter(({ term }) =>
-    normalizedCv.includes(term),
+  const normalizedCv = normalizeKeywordKey(`${state.cvText}\n${state.extraExperiences}`);
+  const matchedKeywords = jobKeywords.filter((keyword) =>
+    keywordMatchesText(keyword, normalizedCv),
   );
   const missingKeywords = jobKeywords.filter(
-    ({ term }) => !normalizedCv.includes(term),
+    (keyword) => !keywordMatchesText(keyword, normalizedCv),
   );
-  const matchRatio = jobKeywords.length
-    ? matchedKeywords.length / jobKeywords.length
+  const totalKeywordWeight = jobKeywords.reduce(
+    (total, keyword) => total + Math.max(keyword.count, 1),
+    0,
+  );
+  const matchedKeywordWeight = matchedKeywords.reduce(
+    (total, keyword) => total + Math.max(keyword.count, 1),
+    0,
+  );
+  const matchRatio = totalKeywordWeight
+    ? matchedKeywordWeight / totalKeywordWeight
     : 0;
   const metricsCount = (
     `${state.cvText}\n${state.extraExperiences}`.match(
@@ -456,6 +617,24 @@ function analyzeInputs(state: WorkspaceState): Analysis {
     );
   }
 
+  const topMatched = matchedKeywords
+    .slice(0, 5)
+    .map((keyword) => keyword.term)
+    .join(", ");
+  const topMissing = missingKeywords
+    .slice(0, 5)
+    .map((keyword) => keyword.term)
+    .join(", ");
+  const keywordSuggestions = [
+    topMatched
+      ? `Garde ces mots visibles dans le haut du CV : ${topMatched}.`
+      : "Commence par reprendre 3 mots précis de l'offre dans le titre, le profil ou les compétences.",
+    topMissing
+      ? `Ajoute uniquement si c'est vrai : ${topMissing}. Place-les dans une réalisation, pas seulement dans une liste.`
+      : "Les mots importants de l'offre sont bien couverts : concentre-toi sur les preuves et les chiffres.",
+    "Transforme chaque mot-clé critique en preuve : contexte, outil utilisé, action menée, résultat obtenu.",
+  ];
+
   return {
     score: Math.max(0, Math.min(100, score)),
     atsScore: Math.max(0, Math.min(100, atsScore)),
@@ -468,6 +647,7 @@ function analyzeInputs(state: WorkspaceState): Analysis {
     strengths,
     risks,
     recommendations,
+    keywordSuggestions,
     sectionHealth,
   };
 }
@@ -543,15 +723,35 @@ function rankBullets(
   const fallbackKeywords = matchedKeywords.length ? matchedKeywords : jobKeywords;
   return bullets
     .map((bullet) => {
-      const normalized = normalizeText(bullet);
+      const normalized = normalizeKeywordKey(bullet);
       const score = fallbackKeywords.reduce(
-        (total, keyword) => total + (normalized.includes(keyword.term) ? keyword.count : 0),
+        (total, keyword) =>
+          total + (keywordMatchesText(keyword, normalized) ? keyword.count : 0),
         0,
       );
       return { bullet, score };
     })
     .sort((a, b) => b.score - a.score)
     .map(({ bullet }) => bullet);
+}
+
+function cleanProof(value: string) {
+  return value
+    .replace(/^Contribution à\s+/i, "")
+    .replace(/\s*Résultat à chiffrer avant envoi\.?/i, "")
+    .replace(/\.$/, "")
+    .trim();
+}
+
+function lowerFirst(value: string) {
+  const cleaned = cleanProof(value);
+  return cleaned ? cleaned.charAt(0).toLowerCase() + cleaned.slice(1) : cleaned;
+}
+
+function humanList(items: string[]) {
+  const cleaned = items.filter(Boolean);
+  if (cleaned.length <= 1) return cleaned.join("");
+  return `${cleaned.slice(0, -1).join(", ")} et ${cleaned[cleaned.length - 1]}`;
 }
 
 function createGeneratedContent(
@@ -580,6 +780,14 @@ function createGeneratedContent(
   const secondProof =
     rankedBullets[1] ??
     "une capacité à structurer, exécuter et mesurer les résultats";
+  const firstProofSentence = lowerFirst(firstProof);
+  const secondProofSentence = lowerFirst(secondProof);
+  const companyFocus =
+    analysis.jobKeywords
+      .filter((keyword) => keyword.category && keyword.category !== "soft skill")
+      .slice(0, 3)
+      .map((keyword) => keyword.term)
+      .join(", ") || "vos priorités opérationnelles";
   const toneIntro: Record<Tone, string> = {
     direct: "Profil opérationnel",
     premium: "Profil structuré et orienté impact",
@@ -651,27 +859,31 @@ function createGeneratedContent(
   const coverLetter = languageIsEnglish
     ? `Dear Hiring Team,
 
-I am applying for the ${role} position at ${company}. Your job description points to a need for someone able to connect execution, analysis and clear business impact. My experience is especially relevant through ${firstProof.toLowerCase()}.
+I am applying for the ${role} position at ${company} because the role seems to require someone who can understand priorities quickly, turn them into concrete work, and keep the impact visible. That is exactly the kind of environment where I can be useful.
 
-What I would bring is a practical way of turning priorities into action: ${secondProof.toLowerCase()}. I can also support the team on ${skills
-        .slice(0, 5)
-        .join(", ")}, while keeping reporting and communication clear.
+The closest proof in my background is ${firstProofSentence}. I have also worked on ${secondProofSentence}, which would help me contribute quickly on ${humanList(
+        skills.slice(0, 4),
+      )}.
 
-I would welcome the opportunity to discuss how my background can support your goals and help the team move faster with measurable results.
+What interests me most is the mix of ${companyFocus} and execution. I like roles where analysis is not only produced, but used to make better decisions and move projects forward.
+
+I would be glad to discuss your current priorities and show you how my experience could support the team from the first weeks.
 
 Best regards,
 ${candidateName}`
-    : `Madame, Monsieur,
+    : `${state.tone === "premium" ? "Madame, Monsieur," : "Bonjour,"}
 
-Je souhaite présenter ma candidature pour le poste de ${role} chez ${company}. Votre fiche de poste met en avant un besoin très clair : relier exécution, analyse et impact mesurable. Mon parcours répond particulièrement à cet enjeu à travers ${firstProof.toLowerCase()}.
+Je candidate au poste de ${role} chez ${company}, parce que votre annonce semble chercher un profil capable de comprendre rapidement les priorités, de les transformer en actions concrètes et d'en rendre l'impact lisible. C'est précisément le type de rôle dans lequel je peux être utile.
 
-Ce que je peux apporter rapidement, c'est une capacité à transformer les priorités en actions concrètes : ${secondProof.toLowerCase()}. Je peux également renforcer l'équipe sur ${skills
-        .slice(0, 5)
-        .join(", ")}, avec une communication claire et un suivi rigoureux des résultats.
+Dans mon parcours, l'exemple le plus proche est ${firstProofSentence}. J'ai aussi travaillé sur ${secondProofSentence}, ce qui me permettrait de contribuer rapidement sur ${humanList(
+        skills.slice(0, 4),
+      )}.
 
-Je serais ravi d'échanger avec vous afin de comprendre vos objectifs et de vous montrer comment mon expérience peut contribuer à accélérer vos projets.
+Ce qui m'intéresse particulièrement, c'est le mélange entre ${companyFocus} et exécution terrain. J'aime les environnements où l'analyse sert vraiment à décider, prioriser et faire avancer les projets.
 
-Cordialement,
+Je serais ravi d'échanger avec vous pour mieux comprendre vos priorités actuelles et vous montrer comment mon expérience peut aider l'équipe dès les premières semaines.
+
+${state.tone === "direct" ? "Bien à vous," : "Cordialement,"}
 ${candidateName}`;
 
   const pitch = languageIsEnglish
@@ -740,12 +952,12 @@ ${candidateName}`;
   const applicationFollowUp = `Bonjour, je me permets de revenir vers vous concernant ma candidature au poste de ${role}. Je reste très intéressé par ${company} et disponible pour échanger sur la façon dont mon profil peut contribuer à vos priorités.`;
 
   const outreachMessage = languageIsEnglish
-    ? `Hello, I am applying for the ${role} position at ${company}. My background aligns especially with ${skills
-        .slice(0, 3)
-        .join(", ")} and I would be glad to share how I can contribute to your current priorities.`
-    : `Bonjour, je candidate au poste de ${role} chez ${company}. Mon parcours correspond notamment à ${skills
-        .slice(0, 3)
-        .join(", ")} et je serais ravi d'échanger sur la façon dont je peux contribuer à vos priorités actuelles.`;
+    ? `Hello, I have just applied for the ${role} position at ${company}. What caught my attention is the focus on ${companyFocus}; my background connects well with ${humanList(
+        skills.slice(0, 3),
+      )}. I would be happy to discuss how I could help on the team's current priorities.`
+    : `Bonjour, je viens de candidater au poste de ${role} chez ${company}. Ce qui m'a accroché, c'est l'accent mis sur ${companyFocus}; mon parcours se relie surtout à ${humanList(
+        skills.slice(0, 3),
+      )}. Je serais ravi d'échanger si mon profil peut répondre à vos priorités du moment.`;
 
   return {
     candidateName,
@@ -969,6 +1181,129 @@ function useWorkspaceState() {
   return { state, setState, savedAt };
 }
 
+function createRecordId() {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return `application-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function addDaysIso(date: Date, days: number) {
+  const next = new Date(date);
+  next.setDate(next.getDate() + days);
+  return next.toISOString();
+}
+
+function formatShortDate(iso: string) {
+  return new Intl.DateTimeFormat("fr-FR", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(iso));
+}
+
+function applicationDecision(score: number) {
+  if (score >= 70) return "Candidature prioritaire : postuler après ajustement Canva.";
+  if (score >= 50) return "Candidature possible : renforcer les mots-clés et preuves avant envoi.";
+  return "Candidature risquée : adapter fortement le CV ou choisir une offre plus alignée.";
+}
+
+function createApplicationRecord(
+  state: WorkspaceState,
+  analysis: Analysis,
+  generated: GeneratedContent,
+  status: ApplicationStatus,
+): ApplicationRecord {
+  const now = new Date();
+  const role = inferRole(state, analysis.jobKeywords);
+  const company = state.company.trim() || "Entreprise non renseignee";
+  const sourceName =
+    state.jobSourceName || state.channel || (state.jobUrl ? "Lien d'offre" : "Saisie manuelle");
+
+  return {
+    id: createRecordId(),
+    role,
+    company,
+    location: state.location.trim(),
+    channel: state.channel.trim(),
+    sourceName,
+    jobUrl: state.jobUrl.trim(),
+    jobText: state.jobText.slice(0, 12000),
+    score: analysis.score,
+    atsScore: analysis.atsScore,
+    impactScore: analysis.impactScore,
+    interviewScore: analysis.interviewScore,
+    status,
+    savedAtIso: now.toISOString(),
+    followUpAtIso: addDaysIso(now, 7),
+    trackerLine: generated.applicationTrackerLine,
+    nextStep: applicationDecision(analysis.score),
+    matchedKeywords: analysis.matchedKeywords.slice(0, 8).map((keyword) => keyword.term),
+    missingKeywords: analysis.missingKeywords.slice(0, 8).map((keyword) => keyword.term),
+    letterPreview: generated.coverLetter.split("\n").filter(Boolean).slice(0, 2).join(" "),
+  };
+}
+
+function useApplicationHistory() {
+  const [history, setHistoryState] = useState<ApplicationRecord[]>(() => {
+    if (typeof window === "undefined") return [];
+    const raw = window.localStorage.getItem(HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as ApplicationRecord[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const saveHistory = (updater: (current: ApplicationRecord[]) => ApplicationRecord[]) => {
+    setHistoryState((current) => {
+      const next = updater(current).slice(0, 40);
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(next));
+      }
+      return next;
+    });
+  };
+
+  const upsertApplication = (record: ApplicationRecord) => {
+    saveHistory((current) => {
+      const sameApplication = (existing: ApplicationRecord) => {
+        if (record.jobUrl && existing.jobUrl) return existing.jobUrl === record.jobUrl;
+        return (
+          normalizeKeywordKey(existing.company) === normalizeKeywordKey(record.company) &&
+          normalizeKeywordKey(existing.role) === normalizeKeywordKey(record.role)
+        );
+      };
+      return [record, ...current.filter((existing) => !sameApplication(existing))];
+    });
+  };
+
+  const updateApplicationStatus = (id: string, status: ApplicationStatus) => {
+    saveHistory((current) =>
+      current.map((record) => (record.id === id ? { ...record, status } : record)),
+    );
+  };
+
+  const removeApplication = (id: string) => {
+    saveHistory((current) => current.filter((record) => record.id !== id));
+  };
+
+  const clearHistory = () => {
+    saveHistory(() => []);
+  };
+
+  return {
+    history,
+    upsertApplication,
+    updateApplicationStatus,
+    removeApplication,
+    clearHistory,
+  };
+}
+
 function ScoreBadge({ score }: { score: number }) {
   const color =
     score >= 72 ? "#0f766e" : score >= 52 ? "#b7791f" : "#b42318";
@@ -1040,21 +1375,22 @@ function MobilePanel({
   defaultOpen?: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
+  const [isDesktop, setIsDesktop] = useState(false);
 
   useEffect(() => {
+    const mediaQuery = window.matchMedia("(min-width: 1280px)");
     const syncPanelMode = () => {
-      setIsOpen(
-        window.matchMedia("(min-width: 1280px)").matches ? true : defaultOpen,
-      );
+      setIsDesktop(mediaQuery.matches);
+      setIsOpen((current) => (mediaQuery.matches ? true : current));
     };
 
     syncPanelMode();
-    window.addEventListener("resize", syncPanelMode);
-    return () => window.removeEventListener("resize", syncPanelMode);
-  }, [defaultOpen]);
+    mediaQuery.addEventListener("change", syncPanelMode);
+    return () => mediaQuery.removeEventListener("change", syncPanelMode);
+  }, []);
 
   const togglePanel = () => {
-    if (window.matchMedia("(min-width: 1280px)").matches) return;
+    if (isDesktop) return;
     setIsOpen((current) => !current);
   };
 
@@ -1195,11 +1531,13 @@ function ToolbarButton({
 
 function TabButton({
   active,
+  description,
   icon: Icon,
   label,
   onClick,
 }: {
   active: boolean;
+  description: string;
   icon: IconType;
   label: string;
   onClick: () => void;
@@ -1208,14 +1546,23 @@ function TabButton({
     <button
       type="button"
       onClick={onClick}
-      className={`inline-flex h-10 shrink-0 items-center gap-2 rounded-[6px] border px-3 text-sm font-semibold transition ${
+      className={`inline-flex min-h-14 shrink-0 items-center gap-3 rounded-[8px] border px-3 py-2 text-left transition ${
         active
           ? "border-slate-950 bg-slate-950 text-white"
-          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+          : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
       }`}
     >
-      <Icon className="size-4" />
-      <span>{label}</span>
+      <Icon className="size-4 shrink-0" />
+      <span className="grid gap-0.5">
+        <span className="text-sm font-semibold leading-5">{label}</span>
+        <span
+          className={`text-[11px] leading-4 ${
+            active ? "text-slate-200" : "text-slate-500"
+          }`}
+        >
+          {description}
+        </span>
+      </span>
     </button>
   );
 }
@@ -1395,6 +1742,13 @@ export default function Home() {
     message: "",
     error: "",
   });
+  const {
+    history,
+    upsertApplication,
+    updateApplicationStatus,
+    removeApplication,
+    clearHistory,
+  } = useApplicationHistory();
   const analysis = useMemo(() => analyzeInputs(state), [state]);
   const generated = useMemo(
     () => createGeneratedContent(state, analysis),
@@ -1511,6 +1865,7 @@ export default function Home() {
       state,
       analysis,
       generated,
+      history,
       exportedAt: new Date().toISOString(),
     };
     downloadText(
@@ -1561,6 +1916,25 @@ export default function Home() {
       ...generated.applicationChecklist.map((item) => `- ${item}`),
     ].join("\n");
     await navigator.clipboard.writeText(kit);
+  };
+
+  const saveApplicationToHistory = (status: ApplicationStatus = "postulee") => {
+    upsertApplication(createApplicationRecord(state, analysis, generated, status));
+    setActiveTab("historique");
+  };
+
+  const loadApplicationFromHistory = (record: ApplicationRecord) => {
+    setState((current) => ({
+      ...current,
+      role: record.role,
+      company: record.company,
+      location: record.location,
+      channel: record.channel || record.sourceName || current.channel,
+      jobUrl: record.jobUrl,
+      jobSourceName: record.sourceName,
+      jobText: record.jobText || current.jobText,
+    }));
+    setActiveTab("postuler");
   };
 
   return (
@@ -1825,45 +2199,62 @@ export default function Home() {
             />
           </div>
 
-          <nav className="sticky top-[118px] z-10 -mx-3 flex gap-2 overflow-x-auto border-y border-slate-200 bg-[#f4f7fb]/95 px-3 py-2 backdrop-blur sm:top-[96px] sm:-mx-4 sm:px-4 lg:static lg:mx-0 lg:flex-wrap lg:overflow-visible lg:border-0 lg:bg-transparent lg:p-0">
+          <nav
+            aria-label="Menu des outils"
+            className="sticky top-[118px] z-10 -mx-3 grid auto-cols-[minmax(155px,1fr)] grid-flow-col gap-2 overflow-x-auto border-y border-slate-200 bg-[#f4f7fb]/95 px-3 py-2 backdrop-blur sm:top-[96px] sm:-mx-4 sm:px-4 lg:static lg:mx-0 lg:grid-flow-row lg:grid-cols-4 lg:overflow-visible lg:border-0 lg:bg-transparent lg:p-0"
+          >
             <TabButton
               active={activeTab === "analyse"}
+              description="Score et mots-cles"
               icon={Search}
               label="Analyse"
               onClick={() => setActiveTab("analyse")}
             />
             <TabButton
               active={activeTab === "canva"}
+              description="Patch du CV Canva"
               icon={Link2}
               label="Canva"
               onClick={() => setActiveTab("canva")}
             />
             <TabButton
               active={activeTab === "cv"}
+              description="CV adapte et export"
               icon={LayoutTemplate}
-              label="CV canvas"
+              label="CV"
               onClick={() => setActiveTab("cv")}
             />
             <TabButton
               active={activeTab === "lettre"}
+              description="Version naturelle"
               icon={Mail}
               label="Lettre"
               onClick={() => setActiveTab("lettre")}
             />
             <TabButton
               active={activeTab === "entretien"}
+              description="Pitch et STAR"
               icon={Target}
               label="Entretien"
               onClick={() => setActiveTab("entretien")}
             />
             <TabButton
               active={activeTab === "postuler"}
+              description="Kit candidature"
               icon={Rocket}
               label="Postuler"
               onClick={() => setActiveTab("postuler")}
             />
             <TabButton
+              active={activeTab === "historique"}
+              description={`${history.length} candidature${history.length > 1 ? "s" : ""}`}
+              icon={History}
+              label="Historique"
+              onClick={() => setActiveTab("historique")}
+            />
+            <TabButton
               active={activeTab === "actions"}
+              description="Plan final"
               icon={ClipboardCheck}
               label="Actions"
               onClick={() => setActiveTab("actions")}
@@ -1886,6 +2277,16 @@ export default function Home() {
                       icon={CheckCircle2}
                       tone="good"
                     />
+                  </div>
+
+                  <div className="rounded-[8px] border border-blue-100 bg-blue-50 p-4">
+                    <div className="mb-3 flex items-center gap-2">
+                      <Search className="size-5 text-blue-700" />
+                      <h2 className="text-base font-semibold text-slate-950">
+                        Plan mots-cles
+                      </h2>
+                    </div>
+                    <SectionList items={analysis.keywordSuggestions} icon={Target} />
                   </div>
 
                   <div className="grid gap-4 lg:grid-cols-2">
@@ -2156,6 +2557,20 @@ export default function Home() {
                   <pre className="whitespace-pre-wrap rounded-[8px] border border-slate-200 bg-slate-50 p-4 text-sm leading-7 text-slate-800">
                     {generated.coverLetter}
                   </pre>
+                  <div className="rounded-[8px] border border-emerald-100 bg-emerald-50 p-4">
+                    <h3 className="mb-3 text-sm font-semibold text-slate-950">
+                      Retouche humaine avant envoi
+                    </h3>
+                    <SectionList
+                      items={[
+                        "Ajoute un detail reel sur l'entreprise si tu en as un : produit, equipe, mission ou actualite.",
+                        "Remplace une phrase generale par un resultat chiffre lorsque tu connais le volume, le delai ou le gain.",
+                        "Garde une lettre courte : si une phrase ne prouve rien, supprime-la.",
+                      ]}
+                      icon={CheckCircle2}
+                      tone="good"
+                    />
+                  </div>
                 </div>
               )}
 
@@ -2205,6 +2620,13 @@ export default function Home() {
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
+                      <ToolbarButton
+                        icon={History}
+                        onClick={() => saveApplicationToHistory("postulee")}
+                        variant="primary"
+                      >
+                        Historiser
+                      </ToolbarButton>
                       <ToolbarButton icon={Copy} onClick={copyApplicationKit}>
                         Copier kit
                       </ToolbarButton>
@@ -2243,11 +2665,7 @@ export default function Home() {
                         Décision
                       </h3>
                       <p className="mt-2 text-sm leading-6 text-slate-700">
-                        {analysis.score >= 70
-                          ? "Candidature prioritaire : postuler après ajustement Canva."
-                          : analysis.score >= 50
-                            ? "Candidature possible : renforcer les mots-clés et preuves avant envoi."
-                            : "Candidature risquée : adapter fortement le CV ou choisir une offre plus alignée."}
+                        {applicationDecision(analysis.score)}
                       </p>
                     </div>
                   </div>
@@ -2306,6 +2724,205 @@ export default function Home() {
                         {generated.applicationFollowUp}
                       </p>
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === "historique" && (
+                <div className="grid gap-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-semibold text-slate-950">
+                        Historique des candidatures
+                      </h2>
+                      <p className="text-sm text-slate-500">
+                        {history.length
+                          ? `${history.length} dossier${history.length > 1 ? "s" : ""} suivi${history.length > 1 ? "s" : ""} localement`
+                          : "Aucune candidature enregistree pour le moment"}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <ToolbarButton
+                        icon={History}
+                        onClick={() => saveApplicationToHistory("ciblee")}
+                      >
+                        Sauver cible
+                      </ToolbarButton>
+                      {history.length > 0 && (
+                        <ToolbarButton icon={Trash2} onClick={clearHistory}>
+                          Vider
+                        </ToolbarButton>
+                      )}
+                    </div>
+                  </div>
+
+                  {!history.length && (
+                    <div className="rounded-[8px] border border-slate-200 bg-slate-50 p-5 text-sm leading-6 text-slate-700">
+                      Quand une candidature est prete, va dans Postuler puis clique
+                      sur Historiser. Elle apparaitra ici avec son score, sa relance
+                      J+7, les mots-cles couverts et les mots a renforcer.
+                    </div>
+                  )}
+
+                  <div className="grid gap-4">
+                    {history.map((record) => (
+                      <article
+                        key={record.id}
+                        className="rounded-[8px] border border-slate-200 bg-slate-50 p-4"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="text-base font-semibold text-slate-950">
+                                {record.role}
+                              </h3>
+                              <span
+                                className={`rounded-[6px] border px-2 py-1 text-xs font-semibold ${APPLICATION_STATUS_STYLES[record.status]}`}
+                              >
+                                {APPLICATION_STATUS_LABELS[record.status]}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-sm text-slate-600">
+                              {record.company}
+                              {record.location ? ` · ${record.location}` : ""}
+                              {record.sourceName ? ` · ${record.sourceName}` : ""}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <select
+                              value={record.status}
+                              onChange={(event) =>
+                                updateApplicationStatus(
+                                  record.id,
+                                  event.target.value as ApplicationStatus,
+                                )
+                              }
+                              className="h-9 rounded-[6px] border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                            >
+                              {Object.entries(APPLICATION_STATUS_LABELS).map(
+                                ([value, label]) => (
+                                  <option key={value} value={value}>
+                                    {label}
+                                  </option>
+                                ),
+                              )}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => loadApplicationFromHistory(record)}
+                              className="inline-flex h-9 items-center gap-2 rounded-[6px] border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+                            >
+                              <RefreshCcw className="size-3.5" />
+                              Reprendre
+                            </button>
+                            {record.jobUrl && (
+                              <button
+                                type="button"
+                                onClick={() => window.open(record.jobUrl, "_blank")}
+                                className="inline-flex h-9 items-center gap-2 rounded-[6px] border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+                              >
+                                <ExternalLink className="size-3.5" />
+                                Offre
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => removeApplication(record.id)}
+                              className="inline-flex h-9 items-center gap-2 rounded-[6px] border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-700 shadow-sm transition hover:bg-rose-50"
+                            >
+                              <Trash2 className="size-3.5" />
+                              Supprimer
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 grid gap-3 sm:grid-cols-4">
+                          <div className="rounded-[6px] border border-slate-200 bg-white p-3">
+                            <p className="text-xs font-medium text-slate-500">Score</p>
+                            <p className="mt-1 font-mono text-lg font-semibold text-slate-950">
+                              {record.score}/100
+                            </p>
+                          </div>
+                          <div className="rounded-[6px] border border-slate-200 bg-white p-3">
+                            <p className="text-xs font-medium text-slate-500">ATS</p>
+                            <p className="mt-1 font-mono text-lg font-semibold text-slate-950">
+                              {record.atsScore}
+                            </p>
+                          </div>
+                          <div className="rounded-[6px] border border-slate-200 bg-white p-3">
+                            <p className="text-xs font-medium text-slate-500">
+                              Sauvegarde
+                            </p>
+                            <p className="mt-1 text-sm font-semibold text-slate-950">
+                              {formatShortDate(record.savedAtIso)}
+                            </p>
+                          </div>
+                          <div className="rounded-[6px] border border-slate-200 bg-white p-3">
+                            <p className="text-xs font-medium text-slate-500">
+                              Relance
+                            </p>
+                            <p className="mt-1 text-sm font-semibold text-slate-950">
+                              {formatShortDate(record.followUpAtIso)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                          <div>
+                            <h4 className="mb-2 text-sm font-semibold text-slate-950">
+                              Mots couverts
+                            </h4>
+                            <div className="flex flex-wrap gap-2">
+                              {record.matchedKeywords.length ? (
+                                record.matchedKeywords.map((keyword) => (
+                                  <KeywordPill
+                                    key={`${record.id}-${keyword}`}
+                                    keyword={keyword}
+                                    tone="good"
+                                  />
+                                ))
+                              ) : (
+                                <p className="text-sm text-slate-500">
+                                  Pas encore assez de correspondances.
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          <div>
+                            <h4 className="mb-2 text-sm font-semibold text-slate-950">
+                              A renforcer
+                            </h4>
+                            <div className="flex flex-wrap gap-2">
+                              {record.missingKeywords.length ? (
+                                record.missingKeywords.map((keyword) => (
+                                  <KeywordPill
+                                    key={`${record.id}-${keyword}`}
+                                    keyword={keyword}
+                                    tone="warning"
+                                  />
+                                ))
+                              ) : (
+                                <p className="text-sm text-slate-500">
+                                  Peu de manques critiques detectes.
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 rounded-[6px] border border-slate-200 bg-white p-3">
+                          <p className="text-sm font-semibold text-slate-950">
+                            Prochaine action
+                          </p>
+                          <p className="mt-1 text-sm leading-6 text-slate-700">
+                            {record.nextStep}
+                          </p>
+                          <p className="mt-2 text-xs leading-5 text-slate-500">
+                            {record.trackerLine}
+                          </p>
+                        </div>
+                      </article>
+                    ))}
                   </div>
                 </div>
               )}
