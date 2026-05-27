@@ -73,6 +73,8 @@ type WorkspaceState = {
   cvText: string;
   jobText: string;
   extraExperiences: string;
+  experienceBank: string;
+  catchAllNotes: string;
   tone: Tone;
   template: Template;
   language: Language;
@@ -108,6 +110,7 @@ type GeneratedContent = {
   headline: string;
   summary: string;
   skills: string[];
+  highlightedFacts: string[];
   priorityBullets: string[];
   proofPoints: string[];
   canvaHeadline: string;
@@ -175,6 +178,8 @@ const DEFAULT_STATE: WorkspaceState = {
   cvText: "",
   jobText: "",
   extraExperiences: "",
+  experienceBank: "",
+  catchAllNotes: "",
   tone: "premium",
   template: "modern",
   language: "fr",
@@ -210,6 +215,19 @@ Missions
 
 Profil recherché
 Expérience en growth, marketing digital, CRM, automation, data analysis, copywriting et pilotage de projets. Forte autonomie, sens business, rigueur analytique et excellente communication.`;
+
+const SAMPLE_EXPERIENCE_BANK = `Projet CRM / Salesforce
+- Nettoyage et déduplication de données pour améliorer la qualité du pipeline commercial.
+- Coordination avec les équipes métier pour prioriser les règles de contrôle et les tableaux de suivi.
+
+Projet reporting
+- Construction de tableaux de bord Power BI pour suivre les KPI et identifier les leviers d'amélioration.
+- Analyse des données avec Excel, SQL et Python pour produire des recommandations opérationnelles.`;
+
+const SAMPLE_CATCH_ALL = `Infos en vrac à piocher :
+- Mettre en avant l'autonomie, la rigueur analytique et la capacité à vulgariser.
+- Préparer un exemple STAR sur la coordination entre équipes métier, data et sales.
+- Chiffrer si possible : volume de données nettoyées, nombre de dashboards, délai de livraison, gain de temps.`;
 
 const STOP_WORDS = new Set([
   "afin",
@@ -520,13 +538,22 @@ function hasAny(value: string, words: string[]) {
   return words.some((word) => normalized.includes(word));
 }
 
+function candidateSourceText(state: WorkspaceState) {
+  return [
+    state.cvText,
+    state.extraExperiences,
+    state.experienceBank,
+    state.catchAllNotes,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 function analyzeInputs(state: WorkspaceState): Analysis {
   const jobKeywords = extractKeywords(state.jobText, 30);
-  const cvKeywords = extractKeywords(
-    `${state.cvText}\n${state.extraExperiences}`,
-    30,
-  );
-  const normalizedCv = normalizeKeywordKey(`${state.cvText}\n${state.extraExperiences}`);
+  const candidateSource = candidateSourceText(state);
+  const cvKeywords = extractKeywords(candidateSource, 30);
+  const normalizedCv = normalizeKeywordKey(candidateSource);
   const matchedKeywords = jobKeywords.filter((keyword) =>
     keywordMatchesText(keyword, normalizedCv),
   );
@@ -545,7 +572,7 @@ function analyzeInputs(state: WorkspaceState): Analysis {
     ? matchedKeywordWeight / totalKeywordWeight
     : 0;
   const metricsCount = (
-    `${state.cvText}\n${state.extraExperiences}`.match(
+    candidateSource.match(
       /(\d+%|\d+\s?(k|m|ans|mois|jours|clients|projets|€|eur)|x\d+)/gi,
     ) ?? []
   ).length;
@@ -554,8 +581,8 @@ function analyzeInputs(state: WorkspaceState): Analysis {
   ).length;
   const sectionHealth = {
     summary: hasAny(state.cvText, ["profil", "resume", "summary"]),
-    experience: hasAny(state.cvText, ["experience", "expérience", "mission"]),
-    skills: hasAny(state.cvText, ["competence", "compétence", "skills"]),
+    experience: hasAny(candidateSource, ["experience", "expérience", "mission", "projet"]),
+    skills: hasAny(candidateSource, ["competence", "compétence", "skills", "outil"]),
     education: hasAny(state.cvText, ["formation", "education", "diplome"]),
     contact:
       /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(state.cvText) ||
@@ -564,7 +591,7 @@ function analyzeInputs(state: WorkspaceState): Analysis {
   const structureScore =
     Object.values(sectionHealth).filter(Boolean).length /
     Object.values(sectionHealth).length;
-  const lengthScore = Math.min(tokenize(state.cvText).length / 420, 1);
+  const lengthScore = Math.min(tokenize(candidateSource).length / 420, 1);
   const impactScore = Math.round(
     Math.min(100, metricsCount * 14 + actionVerbCount * 7 + lengthScore * 18),
   );
@@ -694,8 +721,7 @@ function extractContactLine(cvText: string) {
   return [phone, email, link].filter(Boolean).join(" | ") || "Téléphone | email | LinkedIn";
 }
 
-function extractBullets(cvText: string, extraExperiences: string) {
-  const source = `${cvText}\n${extraExperiences}`;
+function extractBullets(source: string) {
   const bulletLines = source
     .split("\n")
     .map((line) =>
@@ -704,15 +730,21 @@ function extractBullets(cvText: string, extraExperiences: string) {
         .replace(/^[-*•]\s?/, "")
         .replace(/^\d+[.)]\s?/, ""),
     )
-    .filter((line) => line.length > 42 && !/^(profil|formation|compétences|competences)$/i.test(line));
+    .filter(
+      (line) =>
+        line.length > 28 &&
+        !/^(profil|formation|compétences|competences|experience|expérience|projet|projets|infos en vrac)$/i.test(
+          line,
+        ),
+    );
 
-  if (bulletLines.length) return bulletLines.slice(0, 10);
+  if (bulletLines.length) return bulletLines.slice(0, 18);
 
   return source
     .split(/[.!?]\s+/)
     .map((sentence) => sentence.trim())
     .filter((sentence) => sentence.length > 48)
-    .slice(0, 8);
+    .slice(0, 12);
 }
 
 function rankBullets(
@@ -762,8 +794,9 @@ function createGeneratedContent(
   const company = state.company.trim() || "votre entreprise";
   const candidateName = extractCandidateName(state.cvText);
   const contactLine = extractContactLine(state.cvText);
+  const candidateSource = candidateSourceText(state);
   const rankedBullets = rankBullets(
-    extractBullets(state.cvText, state.extraExperiences),
+    extractBullets(candidateSource),
     analysis.jobKeywords,
     analysis.matchedKeywords,
   );
@@ -803,7 +836,10 @@ function createGeneratedContent(
         .slice(0, 4)
         .join(", ") || "les compétences clés du poste"} avec une logique de résultats. Le dossier doit ouvrir sur ${firstProof.toLowerCase()} et relier cette preuve aux priorités de ${company}.`;
 
-  const priorityBullets = rankedBullets.slice(0, 5).map((bullet) => {
+  const prioritySource = rankedBullets.length
+    ? rankedBullets.slice(0, 5)
+    : ["Ajoute une expérience concrète dans la réserve pour générer une preuve ciblée."];
+  const priorityBullets = prioritySource.map((bullet) => {
     const hasMetric = /(\d+%|\d+\s?(k|m|ans|mois|jours|clients|projets|€|eur)|x\d+)/i.test(
       bullet,
     );
@@ -814,6 +850,11 @@ function createGeneratedContent(
     const metricHint = hasMetric ? "" : " Résultat à chiffrer avant envoi.";
     return `${prefix}${bullet.replace(/\.$/, "")}.${metricHint}`.trim();
   });
+  const highlightedFacts = rankedBullets.length
+    ? rankedBullets.slice(0, 6)
+    : [
+        "Ajoute ici tes projets, chiffres, outils et situations d'entretien pour que le studio pioche les meilleurs arguments.",
+      ];
 
   const proofPoints = [
     `Correspondance ATS : ${analysis.matchedKeywords.length}/${Math.max(
@@ -965,6 +1006,7 @@ ${candidateName}`;
     headline,
     summary,
     skills,
+    highlightedFacts,
     priorityBullets,
     proofPoints,
     canvaHeadline,
@@ -1629,6 +1671,14 @@ function PrintableCv({ generated }: { generated: GeneratedContent }) {
         <p>{generated.skills.join(" · ")}</p>
       </section>
       <section>
+        <h3>Infos à mettre en avant</h3>
+        <ul>
+          {generated.highlightedFacts.map((fact) => (
+            <li key={fact}>{fact}</li>
+          ))}
+        </ul>
+      </section>
+      <section>
         <h3>Expériences prioritaires</h3>
         <ul>
           {generated.priorityBullets.map((bullet) => (
@@ -1774,6 +1824,8 @@ export default function Home() {
       jobText: SAMPLE_JOB,
       extraExperiences:
         "J'ai aussi préparé des messages LinkedIn, des scripts email et des analyses de pipeline pour prioriser les prospects à plus fort potentiel.",
+      experienceBank: SAMPLE_EXPERIENCE_BANK,
+      catchAllNotes: SAMPLE_CATCH_ALL,
     });
 
   const connectCanva = () => {
@@ -1890,6 +1942,9 @@ export default function Home() {
       "COMPETENCES A REMONTER",
       generated.canvaSkillsText,
       "",
+      "INFOS A METTRE EN AVANT",
+      ...generated.highlightedFacts.map((item) => `- ${item}`),
+      "",
       "EXPERIENCES PRIORITAIRES",
       generated.canvaExperienceText,
       "",
@@ -1905,6 +1960,9 @@ export default function Home() {
       "",
       "MESSAGE COURT",
       generated.outreachMessage,
+      "",
+      "INFOS A METTRE EN AVANT",
+      ...generated.highlightedFacts.map((item) => `- ${item}`),
       "",
       "RELANCE",
       generated.applicationFollowUp,
@@ -2149,6 +2207,37 @@ export default function Home() {
             </div>
           </MobilePanel>
 
+          <MobilePanel title="Expériences & fourre-tout" icon={Clipboard}>
+            <div className="grid gap-4">
+              <TextAreaField
+                label="Expériences à ajouter"
+                value={state.extraExperiences}
+                onChange={(value) => updateState("extraExperiences", value)}
+                minHeight="120px"
+                placeholder="Réalisations, chiffres, projets ou missions à utiliser pour cette candidature."
+              />
+              <TextAreaField
+                label="Banque d'expériences"
+                value={state.experienceBank}
+                onChange={(value) => updateState("experienceBank", value)}
+                minHeight="180px"
+                placeholder="Une ligne par projet ou mission : contexte, action, outil, résultat. L'app trie ensuite selon l'offre."
+              />
+              <TextAreaField
+                label="Fourre-tout"
+                value={state.catchAllNotes}
+                onChange={(value) => updateState("catchAllNotes", value)}
+                minHeight="130px"
+                placeholder="Notes en vrac : idées, chiffres à vérifier, liens, contraintes, phrases, détails d'entreprise."
+              />
+              <div className="rounded-[6px] border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">
+                Cette réserve est analysée avec ton CV. Le studio pioche dedans
+                pour choisir les preuves à mettre en avant dans le CV, Canva, la
+                lettre et la préparation entretien.
+              </div>
+            </div>
+          </MobilePanel>
+
           <MobilePanel title="Matière première" icon={FileText}>
             <div className="grid gap-4">
               <TextAreaField
@@ -2164,13 +2253,6 @@ export default function Home() {
                 onChange={(value) => updateState("jobText", value)}
                 minHeight="210px"
                 placeholder="Collez ici l'annonce complète."
-              />
-              <TextAreaField
-                label="Expériences à ajouter"
-                value={state.extraExperiences}
-                onChange={(value) => updateState("extraExperiences", value)}
-                minHeight="110px"
-                placeholder="Réalisations, chiffres, projets, liens ou contraintes importantes."
               />
             </div>
           </MobilePanel>
@@ -2287,6 +2369,20 @@ export default function Home() {
                       </h2>
                     </div>
                     <SectionList items={analysis.keywordSuggestions} icon={Target} />
+                  </div>
+
+                  <div className="rounded-[8px] border border-teal-100 bg-teal-50 p-4">
+                    <div className="mb-3 flex items-center gap-2">
+                      <Sparkles className="size-5 text-teal-700" />
+                      <h2 className="text-base font-semibold text-slate-950">
+                        À piocher dans tes expériences
+                      </h2>
+                    </div>
+                    <SectionList
+                      items={generated.highlightedFacts}
+                      icon={CheckCircle2}
+                      tone="good"
+                    />
                   </div>
 
                   <div className="grid gap-4 lg:grid-cols-2">
@@ -2413,6 +2509,20 @@ export default function Home() {
                     </p>
                   </div>
 
+                  <div>
+                    <div className="mb-3 flex items-center gap-2">
+                      <Sparkles className="size-5 text-teal-700" />
+                      <h3 className="text-base font-semibold text-slate-950">
+                        Infos à mettre en avant
+                      </h3>
+                    </div>
+                    <SectionList
+                      items={generated.highlightedFacts}
+                      icon={CheckCircle2}
+                      tone="good"
+                    />
+                  </div>
+
                   <div className="rounded-[8px] border border-slate-200 bg-slate-50 p-4">
                     <h3 className="text-sm font-semibold text-slate-950">
                       Expériences à placer en premier
@@ -2504,6 +2614,16 @@ export default function Home() {
                         <KeywordPill key={skill} keyword={skill} />
                       ))}
                     </div>
+                  </div>
+                  <div>
+                    <h3 className="mb-3 text-sm font-semibold text-slate-950">
+                      Infos piochées dans ta réserve
+                    </h3>
+                    <SectionList
+                      items={generated.highlightedFacts}
+                      icon={Sparkles}
+                      tone="good"
+                    />
                   </div>
                   <div>
                     <h3 className="mb-3 text-sm font-semibold text-slate-950">
